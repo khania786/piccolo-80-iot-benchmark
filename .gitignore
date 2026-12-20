@@ -1,0 +1,7 @@
+# compiled files (rebuilt from source)
+*.exe
+*.o
+*.obj
+# Python cache
+__pycache__/
+*.pyc
