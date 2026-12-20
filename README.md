@@ -1,10 +1,34 @@
+<p align="center">
+  <img src="assets/banner.png" alt="Piccolo-80 on IoT Devices: lightweight cipher, implementation, benchmark and secure sensor demo" width="100%">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/cipher-Piccolo--80-0D9488" alt="cipher Piccolo-80">
+  <img src="https://img.shields.io/badge/code-C%20%7C%20Python%20%7C%20Arduino-0F2A43" alt="C, Python and Arduino">
+  <img src="https://img.shields.io/badge/test%20vector-PASS-22C55E" alt="test vector pass">
+  <img src="https://img.shields.io/badge/platforms-PC%20%7C%20Uno%20%7C%20ESP32-F59E0B" alt="PC, Uno and ESP32">
+  <img src="https://img.shields.io/badge/status-educational-64748B" alt="educational project">
+</p>
+
 # Piccolo-80 on IoT Devices: Implementation, Benchmark and Secure Sensor Demo
+
+**Authors:** Hassan Naqvi & Umer Aziz
 
 A cryptography course project. It implements the **Piccolo-80** lightweight block cipher in C, Python and Arduino code, validates it against the official test vector, uses it in **CTR mode** to protect sensor readings from a sensor to a receiver, and measures its speed and memory use on a PC and on a simulated Arduino Uno and ESP32.
 
+> [!WARNING]
 > **Educational project.** Do not use this code to protect real data. It has no message authentication and uses a hard-coded demo key.
 
-**Author:** [[Hassan Naqvi & Umer Aziz ]
+## Contents
+
+- [Results at a glance](#results-at-a-glance)
+- [Results in charts](#results-in-charts)
+- [1. How Piccolo-80 works](#1-how-piccolo-80-works)
+- [2. What we did, step by step](#2-what-we-did-step-by-step)
+- [3. Repository contents](#3-repository-contents)
+- [4. How to run it (Windows)](#4-how-to-run-it-windows)
+- [5. Security notes and limitations](#5-security-notes-and-limitations)
+- [6. References](#6-references)
 
 ---
 
@@ -26,6 +50,39 @@ A cryptography course project. It implements the **Piccolo-80** lightweight bloc
 
 ---
 
+## Results in charts
+
+All charts use the measured numbers from this project. The script that draws them is [`assets/make_charts.py`](assets/make_charts.py).
+
+### Speed: PC vs Arduino Uno
+
+<p align="center"><img src="assets/chart1_block_time.png" alt="Bar chart on a log scale: one block takes about 1.05 microseconds on the PC and 855.57 microseconds on the Arduino Uno" width="80%"></p>
+
+The Uno needs about 856 µs per block, roughly 800 times longer than the PC. Even so, a typical 26-byte sensor reading is only 4 blocks, about 3.5 ms in total, which is small for a sensor that reports every few seconds.
+
+> [!NOTE]
+> Board timings come from the Wokwi simulator, which simulates the Uno's AVR chip cycle by cycle. They are not measurements on a physical board.
+
+### Memory: what Piccolo costs on the Uno
+
+<p align="center"><img src="assets/chart2_uno_memory.png" alt="Bar chart: Piccolo-80 uses 3.7 percent of the Uno's flash and 5.8 percent of its RAM" width="80%"></p>
+
+Piccolo-80 needs about 1.2 KB of program memory and 118 bytes of RAM, on a chip that has only 2 KB of RAM.
+
+### The cipher is a small part of the demo
+
+<p align="center"><img src="assets/chart3_cipher_vs_demo.png" alt="Bar charts comparing Piccolo-80's own flash and RAM with the totals of the full demo sketch" width="80%"></p>
+
+The full demo sketch is much larger because it also includes Arduino system code, Serial printing, number formatting and the benchmark. Piccolo's own cost was measured by compiling two small sketches and subtracting (see step 7 below).
+
+### CTR throughput by message size (PC)
+
+<p align="center"><img src="assets/chart4_pc_throughput.png" alt="Grouped bar chart of CTR throughput on the PC for message sizes from 8 bytes to 64 kilobytes, two benchmark runs" width="80%"></p>
+
+Throughput stays between about 6.2 and 7.8 MB/s for every message size, so CTR mode adds no noticeable overhead for small packets. The dips fall in different places in each run, most likely because of background activity on Windows.
+
+---
+
 ## 1. How Piccolo-80 works
 
 Piccolo is a lightweight block cipher published at CHES 2011 by Shibutani et al. It is designed for small devices such as sensor nodes and RFID tags.
@@ -44,11 +101,14 @@ The 64-bit block is split into four 16-bit words `x0, x1, x2, x3`.
 
 ```mermaid
 flowchart TD
-    A["Plaintext: 64 bits = x0 x1 x2 x3"] --> B["Pre-whitening: x0 = x0 XOR wk0, x2 = x2 XOR wk1"]
-    B --> C["Rounds 1 to 24: round function, then byte shuffle RP"]
-    C --> D["Round 25: round function only, no shuffle"]
-    D --> E["Post-whitening: x0 = x0 XOR wk2, x2 = x2 XOR wk3"]
-    E --> F["Ciphertext: 64 bits"]
+    A["Plaintext: 64 bits = x0 x1 x2 x3"]:::io --> B["Pre-whitening: x0 = x0 XOR wk0, x2 = x2 XOR wk1"]:::key
+    B --> C["Rounds 1 to 24: round function, then byte shuffle RP"]:::core
+    C --> D["Round 25: round function only, no shuffle"]:::core
+    D --> E["Post-whitening: x0 = x0 XOR wk2, x2 = x2 XOR wk3"]:::key
+    E --> F["Ciphertext: 64 bits"]:::io
+    classDef io fill:#0F2A43,stroke:#0F2A43,color:#ffffff
+    classDef key fill:#F59E0B,stroke:#F59E0B,color:#0F2A43
+    classDef core fill:#0D9488,stroke:#0D9488,color:#ffffff
 ```
 
 ### 1.2 One round
@@ -67,19 +127,27 @@ Only `x1` and `x3` change in the first two lines; `x0` and `x2` are used as inpu
 
 ```mermaid
 flowchart LR
-    I["16-bit input"] --> S1["Split into four 4-bit nibbles, apply the S-box to each"]
-    S1 --> M["Multiply the nibbles by matrix M in GF(2^4)"]
-    M --> S2["Apply the S-box to each nibble again"]
-    S2 --> O["16-bit output"]
+    I["16-bit input"]:::io --> S1["Split into four 4-bit nibbles, apply the S-box to each"]:::core
+    S1 --> M["Multiply the nibbles by matrix M in GF(2^4)"]:::key
+    M --> S2["Apply the S-box to each nibble again"]:::core
+    S2 --> O["16-bit output"]:::io
+    classDef io fill:#0F2A43,stroke:#0F2A43,color:#ffffff
+    classDef key fill:#F59E0B,stroke:#F59E0B,color:#0F2A43
+    classDef core fill:#0D9488,stroke:#0D9488,color:#ffffff
 ```
 
-- **S-box** (4 bits to 4 bits, the only non-linear part):
+<details>
+<summary><b>Show the S-box and the diffusion matrix</b></summary>
+
+&nbsp;
+
+**S-box** (4 bits to 4 bits, the only non-linear part):
 
 | x | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | A | B | C | D | E | F |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | S(x) | E | 4 | B | 2 | 3 | 8 | 0 | 9 | 1 | A | 7 | F | 6 | C | 5 | D |
 
-- **Diffusion matrix M**, with arithmetic in GF(2^4) using the polynomial x^4 + x + 1:
+**Diffusion matrix M**, with arithmetic in GF(2^4) using the polynomial x^4 + x + 1:
 
 ```
 | 2 3 1 1 |
@@ -88,11 +156,18 @@ flowchart LR
 | 3 1 1 2 |
 ```
 
+</details>
+
 ### 1.4 The shuffle RP
 
 The 8 bytes `b0 b1 b2 b3 b4 b5 b6 b7` are rearranged to `b2 b7 b4 b1 b6 b3 b0 b5`.
 
 ### 1.5 Key schedule (80-bit key)
+
+<details>
+<summary><b>Show how the whitening keys, round keys and constants are made</b></summary>
+
+&nbsp;
 
 The key is cut into five 16-bit words `k0 ... k4`. `L` means the high byte and `R` the low byte.
 
@@ -113,21 +188,29 @@ Round keys: for round `i`, the pair `(rk[2i], rk[2i+1])` is made from the key wo
 
 The round constant for round `i` uses the 5-bit number `c = i + 1` and is `(c, 0, c, 00, c, 0, c)` XOR `0f1e2d3c` (32 bits, split into two 16-bit halves).
 
+</details>
+
 ### 1.6 CTR mode (how we encrypt messages of any length)
 
 Piccolo only encrypts exactly 8 bytes. **CTR mode** turns it into a stream cipher:
 
 ```mermaid
 flowchart LR
-    N["Counter block: session (4 bytes) + counter (4 bytes)"] --> E["Piccolo-80 encrypt"]
-    K["80-bit key"] --> E
-    E --> KS["8 bytes of keystream"]
-    KS --> X["XOR"]
-    P["8 bytes of the message"] --> X
-    X --> C["8 bytes of ciphertext"]
+    N["Counter block: session (4 bytes) + counter (4 bytes)"]:::io --> E["Piccolo-80 encrypt"]:::core
+    K["80-bit key"]:::key --> E
+    E --> KS["8 bytes of keystream"]:::core
+    KS --> X["XOR"]:::core
+    P["8 bytes of the message"]:::io --> X
+    X --> C["8 bytes of ciphertext"]:::io
+    classDef io fill:#0F2A43,stroke:#0F2A43,color:#ffffff
+    classDef key fill:#F59E0B,stroke:#F59E0B,color:#0F2A43
+    classDef core fill:#0D9488,stroke:#0D9488,color:#ffffff
 ```
 
-The counter goes up by one for every block. Decryption is the same operation. **The same (key, session, counter) must never be used twice**, otherwise two ciphertexts leak the XOR of their plaintexts.
+The counter goes up by one for every block. Decryption is the same operation.
+
+> [!IMPORTANT]
+> **The same (key, session, counter) must never be used twice.** Otherwise two ciphertexts leak the XOR of their plaintexts.
 
 ---
 
@@ -183,6 +266,7 @@ All figures used in the report are in [`screenshots/`](screenshots/).
 │   ├── sketch/sketch.ino       Test, benchmark and sensor demo (Uno and ESP32)
 │   ├── baseline/baseline.ino   Size measurement without the cipher
 │   └── cipher_only/cipher_only.ino   Size measurement with the cipher
+├── assets/                     Banner and README charts (and the script that draws them)
 ├── screenshots/                Evidence used in the report
 ├── results/                    Benchmark data
 └── report/                     Project report
